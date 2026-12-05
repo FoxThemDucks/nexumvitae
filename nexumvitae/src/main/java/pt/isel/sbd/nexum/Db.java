@@ -15,7 +15,8 @@ import jakarta.servlet.annotation.WebListener;
 /**
  * Ligação JDBC à base de dados nexumvitae.
  *
- * As credenciais são lidas de /WEB-INF/db_config.properties . Chaves reconhecidas:
+ * As credenciais são lidas de /WEB-INF/db_config.properties (cada elemento do grupo
+ * tem o seu ficheiro, que não é partilhado). Chaves reconhecidas:
  *   db.server   (por omissão localhost)
  *   db.port     (por omissão 3306)
  *   db.name     (por omissão nexumvitae)
@@ -70,8 +71,11 @@ public final class Db implements ServletContextListener {
             String name   = p.getProperty("db.name", "nexumvitae").trim();
             user     = p.getProperty("db.user", "root").trim();
             password = p.getProperty("db.password", "").trim();
+            // Sem serverTimezone: o MySQL e o Tomcat correm na mesma máquina e usam o mesmo fuso,
+            // por isso as datas não devem ser convertidas (com serverTimezone=Europe/Lisbon e o
+            // Windows noutro fuso, as horas ficavam deslocadas). Os DAO usam LocalDateTime.
             url = "jdbc:mysql://" + server + ":" + port + "/" + name
-                + "?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Europe/Lisbon";
+                + "?useUnicode=true&characterEncoding=UTF-8";
             ctx.log("Base de dados: " + descricao());
         }
     }
