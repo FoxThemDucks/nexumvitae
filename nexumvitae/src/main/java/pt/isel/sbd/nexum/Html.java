@@ -11,7 +11,7 @@ import java.time.format.DateTimeParseException;
 
 /**
  * Funções de apoio às páginas JSP:
- *  - escape de HTML;
+ *  - escape de HTML (proteção contra XSS);
  *  - formatação de datas, horas e números no formato português;
  *  - leitura de datas vindas de formulários;
  *  - mensagens de erro legíveis a partir de SQLException.
@@ -177,7 +177,10 @@ public final class Html {
      * Os triggers usam SQLSTATE 45000 com mensagens "RIAn: ...", que são mostradas tal como estão.
      */
     public static String mensagem(SQLException e) {
-        if ("45000".equals(e.getSQLState())) return e.getMessage();
+        String estado = e.getSQLState();
+        if ("45000".equals(estado)) return e.getMessage();
+        // erros lançados pelos próprios DAO (sem código do MySQL): a mensagem já é para o utilizador
+        if (e.getErrorCode() == 0 && (estado == null || !estado.startsWith("08"))) return e.getMessage();
         return switch (e.getErrorCode()) {
             case 1062       -> "Já existe um registo com esse identificador (valor repetido).";
             case 1451       -> "Não é possível apagar: existem registos que dependem deste.";
