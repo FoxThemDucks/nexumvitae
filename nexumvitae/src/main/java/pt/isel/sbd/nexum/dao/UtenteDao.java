@@ -1,7 +1,6 @@
 package pt.isel.sbd.nexum.dao;
 
 import java.sql.Connection;
-import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -203,17 +202,8 @@ public class UtenteDao {
 
     /** Cria um utente novo (sem ficheiros; usar guardarFotografia / guardarPerfilGenetico a seguir). */
     public void inserir(Utente u) throws SQLException {
-        String sql = """
-            INSERT INTO Utente (num_sns, nome, data_nascimento, genero, grupo_sanguineo, fator_rh, nif,
-                                telefone, email, rua, codigo_postal, distrito, concelho, freguesia,
-                                contacto_nome, contacto_grau, contacto_telefone, data_falecimento)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """;
-        try (Connection c = Db.ligar();
-             PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setInt(1, u.numSns());
-            preencher(ps, u, 2);
-            ps.executeUpdate();
+        try (Connection c = Db.ligar()) {
+            inserir(c, u);
         }
     }
 
@@ -222,6 +212,29 @@ public class UtenteDao {
      * Se for registada a data de falecimento, a BD cancela os agendamentos futuros (trg_utente_falecimento).
      */
     public void atualizar(Utente u) throws SQLException {
+        try (Connection c = Db.ligar()) {
+            if (!atualizar(c, u)) throw new SQLException("O utente " + u.numSns() + " não existe.");
+        }
+    }
+
+    // Versões que usam uma ligação já aberta (para a importação da ficha, que corre numa só transação).
+
+    static void inserir(Connection c, Utente u) throws SQLException {
+        String sql = """
+            INSERT INTO Utente (num_sns, nome, data_nascimento, genero, grupo_sanguineo, fator_rh, nif,
+                                telefone, email, rua, codigo_postal, distrito, concelho, freguesia,
+                                contacto_nome, contacto_grau, contacto_telefone, data_falecimento)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """;
+        try (PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setInt(1, u.numSns());
+            preencher(ps, u, 2);
+            ps.executeUpdate();
+        }
+    }
+
+    /** @return false se o utente não existir. */
+    static boolean atualizar(Connection c, Utente u) throws SQLException {
         String sql = """
             UPDATE Utente SET nome = ?, data_nascimento = ?, genero = ?, grupo_sanguineo = ?, fator_rh = ?,
                               nif = ?, telefone = ?, email = ?, rua = ?, codigo_postal = ?, distrito = ?,
@@ -229,18 +242,17 @@ public class UtenteDao {
                               contacto_telefone = ?, data_falecimento = ?
              WHERE num_sns = ?
             """;
-        try (Connection c = Db.ligar();
-             PreparedStatement ps = c.prepareStatement(sql)) {
+        try (PreparedStatement ps = c.prepareStatement(sql)) {
             preencher(ps, u, 1);
             ps.setInt(18, u.numSns());
-            if (ps.executeUpdate() == 0) throw new SQLException("O utente " + u.numSns() + " não existe.");
+            return ps.executeUpdate() > 0;
         }
     }
 
     /** Preenche os 17 parâmetros a seguir ao num_sns, a começar na posição i. */
     private static void preencher(PreparedStatement ps, Utente u, int i) throws SQLException {
         ps.setString(i++, u.nome());
-        ps.setDate(i++, Date.valueOf(u.dataNascimento()));
+        ps.setObject(i++, u.dataNascimento());
         ps.setString(i++, u.genero());
         texto(ps, i++, u.grupoSanguineo());
         texto(ps, i++, u.fatorRh());
@@ -256,7 +268,7 @@ public class UtenteDao {
         texto(ps, i++, u.contactoGrau());
         texto(ps, i++, u.contactoTelefone());
         if (u.dataFalecimento() == null) ps.setNull(i, Types.DATE);
-        else ps.setDate(i, Date.valueOf(u.dataFalecimento()));
+        else ps.setObject(i, u.dataFalecimento());
     }
 
     // ------------------------------------------------------------ preferências culturais (multivalor)
@@ -278,23 +290,30 @@ public class UtenteDao {
     public void definirPreferencias(int numSns, List<String> prefs) throws SQLException {
         try (Connection c = Db.ligar()) {
             c.setAutoCommit(false);
-            try (PreparedStatement del = c.prepareStatement(
-                     "DELETE FROM Utente_PreferenciaCultural WHERE num_sns = ?");
-                 PreparedStatement ins = c.prepareStatement(
-                     "INSERT INTO Utente_PreferenciaCultural (num_sns, preferencia) VALUES (?, ?)")) {
-                del.setInt(1, numSns);
-                del.executeUpdate();
-                for (String p : Set.copyOf(prefs.stream().map(Html::vazioNull).filter(s -> s != null).toList())) {
-                    ins.setInt(1, numSns);
-                    ins.setString(2, p);
-                    ins.addBatch();
-                }
-                ins.executeBatch();
+            try {
+                definirPreferencias(c, numSns, prefs);
                 c.commit();
             } catch (SQLException e) {
                 c.rollback();
                 throw e;
             }
+        }
+    }
+
+    /** Igual, mas numa ligação/transação já aberta. */
+    static void definirPreferencias(Connection c, int numSns, List<String> prefs) throws SQLException {
+        try (PreparedStatement del = c.prepareStatement(
+                 "DELETE FROM Utente_PreferenciaCultural WHERE num_sns = ?");
+             PreparedStatement ins = c.prepareStatement(
+                 "INSERT INTO Utente_PreferenciaCultural (num_sns, preferencia) VALUES (?, ?)")) {
+            del.setInt(1, numSns);
+            del.executeUpdate();
+            for (String p : Set.copyOf(prefs.stream().map(Html::vazioNull).filter(s -> s != null).toList())) {
+                ins.setInt(1, numSns);
+                ins.setString(2, p);
+                ins.addBatch();
+            }
+            ins.executeBatch();
         }
     }
 
